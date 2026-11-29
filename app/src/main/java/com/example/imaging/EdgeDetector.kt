@@ -53,6 +53,9 @@ object EdgeDetector {
      */
     private const val USAR_MODELO = false
 
+    /** Ver la nota junto a la llamada: el port a Kotlin no reproduce el prototipo. */
+    private const val USAR_PAPELIDAD = false
+
     suspend fun detectPaperEdges(bitmap: Bitmap, maxDim: Int = MAX_DIM): DetectionResult =
         withContext(Dispatchers.Default) {
             if (USAR_MODELO) {
@@ -64,6 +67,26 @@ object EdgeDetector {
                     null
                 }
                 if (porRed != null) return@withContext porRed
+            }
+
+            // Detector por «papelidad»: apagado. En el prototipo de escritorio acierta las seis
+            // fotos reales, pero el port a Kotlin (PaperDetector.kt) devuelve un recorte del 25 %
+            // que solo contiene una linea de texto, y no se encontro la diferencia con el
+            // prototipo. Se deja el codigo en el arbol para retomarlo, pero no se usa: un detector
+            // que recorta mal es peor que el marco propuesto, que al menos contiene la hoja.
+            if (USAR_PAPELIDAD) try {
+                val porPapel = PaperDetector.detect(bitmap)
+                if (porPapel != null) {
+                    val area = areaDe(porPapel)
+                    android.util.Log.i("EdgeDetector", "usa papelidad: ${(area * 100).toInt()}%")
+                    return@withContext DetectionResult(
+                        corners = porPapel,
+                        isDocumentDetected = true,
+                        message = "Documento detectado · ${(area * 100).toInt()}% del encuadre"
+                    )
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("EdgeDetector", "papelidad fallo: ${e.message}")
             }
 
             try {
@@ -181,6 +204,18 @@ object EdgeDetector {
         if (found == null || found.score < MIN_RECTANGULARITY) return null
         val refined = refineCorners(found, w, h) ?: return null
         return if (isValidQuad(refined, total)) refined else null
+    }
+
+    /** Área del cuadrilátero, en fracción del encuadre (coordenadas normalizadas). */
+    private fun areaDe(c: QuadCorners): Float {
+        val x = floatArrayOf(c.topLeft.x, c.topRight.x, c.bottomRight.x, c.bottomLeft.x)
+        val y = floatArrayOf(c.topLeft.y, c.topRight.y, c.bottomRight.y, c.bottomLeft.y)
+        var suma = 0f
+        for (i in 0 until 4) {
+            val j = (i + 1) % 4
+            suma += x[i] * y[j] - x[j] * y[i]
+        }
+        return kotlin.math.abs(suma) / 2f
     }
 
     /** Proporción de una hoja carta, que es el papel con el que se trabaja por defecto. */
