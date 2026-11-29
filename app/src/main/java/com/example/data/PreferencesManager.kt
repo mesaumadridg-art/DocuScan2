@@ -71,7 +71,9 @@ enum class PageLayout(val displayName: String, val subtitle: String) {
 
 data class UserPreferences(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val defaultPageSize: PdfPageSize = PdfPageSize.LETTER,
+    // Por defecto la hoja toma la forma del recorte: cualquier banda blanca alrededor de un
+    // documento que no es exactamente carta se ve como un marco que sobra.
+    val defaultPageSize: PdfPageSize = PdfPageSize.FIT_PAGE,
     val defaultQuality: PdfQuality = PdfQuality.HIGH,
     val autoCaptureEnabled: Boolean = false,
     val fileNamePrefix: String = "DocuScan_"
@@ -89,14 +91,14 @@ class PreferencesManager(private val context: Context) {
 
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { preferences ->
         val themeModeStr = preferences[PreferencesKeys.THEME_MODE] ?: ThemeMode.SYSTEM.name
-        val pageSizeStr = preferences[PreferencesKeys.PAGE_SIZE] ?: PdfPageSize.LETTER.name
+        val pageSizeStr = preferences[PreferencesKeys.PAGE_SIZE] ?: PdfPageSize.FIT_PAGE.name
         val qualityStr = preferences[PreferencesKeys.QUALITY] ?: PdfQuality.HIGH.name
         val autoCapture = preferences[PreferencesKeys.AUTO_CAPTURE] ?: false
         val prefix = preferences[PreferencesKeys.FILE_PREFIX] ?: "DocuScan_"
 
         UserPreferences(
             themeMode = try { ThemeMode.valueOf(themeModeStr) } catch (e: Exception) { ThemeMode.SYSTEM },
-            defaultPageSize = try { PdfPageSize.valueOf(pageSizeStr) } catch (e: Exception) { PdfPageSize.LETTER },
+            defaultPageSize = try { PdfPageSize.valueOf(pageSizeStr) } catch (e: Exception) { PdfPageSize.FIT_PAGE },
             defaultQuality = try { PdfQuality.valueOf(qualityStr) } catch (e: Exception) { PdfQuality.HIGH },
             autoCaptureEnabled = autoCapture,
             fileNamePrefix = prefix

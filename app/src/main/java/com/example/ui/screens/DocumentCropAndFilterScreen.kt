@@ -140,7 +140,9 @@ fun DocumentCropAndFilterScreen(
             }
         }
     }
-    var selectedPageSize by remember { mutableStateOf(PdfPageSize.LETTER) }
+    // Por defecto, la hoja toma la forma del recorte: con Carta, un documento que no es carta
+    // sale con bandas blancas alrededor y parece un marco que sobra.
+    var selectedPageSize by remember { mutableStateOf(PdfPageSize.FIT_PAGE) }
     var documentTitleInput by remember {
         mutableStateOf("DocuScan_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())}")
     }

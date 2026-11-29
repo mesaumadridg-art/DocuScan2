@@ -61,12 +61,75 @@ object PaperDetector {
         val suave = boxBlur(gris, w, h, 2)
 
         // 2. Se prueban varios umbrales y gana la region con mejor puntuacion de «papelidad».
-        //    Ojo: no se limita el numero de componentes. Con ruido hay miles y el papel puede ser
-        //    la numero doscientos; limitarlo a 64 descartaba justo la buena (fallo detectado en
-        //    pruebas: el recorte salia de un trozo de mesa).
+        val eleccion = elegirRegion(gris, suave, w, h) ?: return null
+        val region = eleccion.mascara
+        val esquinas = esquinasDeRegion(region, w, h) ?: return null
+
+        val enImagen = esquinas.map { PointF(it.x / escala, it.y / escala) }
+        val refinado = refinar(bitmap, ordenar(enImagen))
+        val cuadro = dilatado(refinado, bitmap.width, bitmap.height)
+        // El resto del editor trabaja con coordenadas normalizadas (0-1).
+        return QuadCorners(
+            topLeft = PointF(cuadro.topLeft.x / bitmap.width, cuadro.topLeft.y / bitmap.height),
+            topRight = PointF(cuadro.topRight.x / bitmap.width, cuadro.topRight.y / bitmap.height),
+            bottomRight = PointF(cuadro.bottomRight.x / bitmap.width, cuadro.bottomRight.y / bitmap.height),
+            bottomLeft = PointF(cuadro.bottomLeft.x / bitmap.width, cuadro.bottomLeft.y / bitmap.height)
+        )
+    }
+
+    /**
+     * Lo que eligió el detector, con sus números. Se expone para poder comparar el port con el
+     * prototipo en Python foto por foto: cuando algo falla, lo que importa es **qué región eligió**,
+     * no cómo quedó el recorte.
+     */
+    data class Eleccion(
+        val mascara: BooleanArray,
+        val etiqueta: Int,
+        val w: Int,
+        val h: Int,
+        val umbral: Int,
+        val punt: Float,
+        val area: Float,
+        val brillo: Float,
+        val lisura: Float,
+        val relleno: Float,
+        val aspecto: Float,
+        val toca: Int,
+        val caja: IntArray
+    )
+
+    /** Región elegida y esquinas que salen de ella, para comparar con el prototipo. */
+    data class Depuracion(val eleccion: Eleccion, val esquinas: List<PointF>?)
+
+    /** Prepara la imagen igual que [detect] y devuelve la región elegida y sus esquinas. */
+    fun depurar(bitmap: Bitmap): Depuracion? {
+        val escala = WORK.toFloat() / max(bitmap.width, bitmap.height)
+        val w = (bitmap.width * escala).roundToInt().coerceAtLeast(16)
+        val h = (bitmap.height * escala).roundToInt().coerceAtLeast(16)
+        val reducido = Bitmap.createScaledBitmap(bitmap, w, h, true)
+        val pixeles = IntArray(w * h)
+        reducido.getPixels(pixeles, 0, w, 0, 0, w, h)
+        if (reducido !== bitmap) reducido.recycle()
+        val gris = FloatArray(w * h)
+        for (i in pixeles.indices) {
+            val c = pixeles[i]
+            gris[i] = (((c shr 16) and 0xFF) * 0.299f + ((c shr 8) and 0xFF) * 0.587f + (c and 0xFF) * 0.114f)
+        }
+        val suave = boxBlur(gris, w, h, 2)
+        val eleccion = elegirRegion(gris, suave, w, h) ?: return null
+        val esquinas = esquinasDeRegion(eleccion.mascara, w, h)
+            ?.map { PointF(it.x / escala, it.y / escala) }
+        return Depuracion(eleccion, esquinas)
+    }
+
+    /** Elige la región que parece papel: grande, clara y lisa. Devuelve también por qué. */
+    private fun elegirRegion(gris: FloatArray, suave: FloatArray, w: Int, h: Int): Eleccion? {
         var mejorPunt = -1f
         var mejorRegion: IntArray? = null
         var mejorEtiqueta = 0
+        var mejorUmbral = 0
+        var mejorDatos: Eleccion? = null
+
         for (umbral in UMBRALES) {
             val binaria = BooleanArray(w * h) { suave[it] > umbral }
             val limpia = abrir(cerrar(binaria, w, h, 4), w, h, 4)
@@ -123,38 +186,22 @@ object PaperDetector {
                     mejorPunt = punt
                     mejorRegion = etiquetas.copyOf()
                     mejorEtiqueta = e
+                    mejorUmbral = umbral
+                    mejorDatos = Eleccion(
+                        mascara = BooleanArray(0), etiqueta = e, w = w, h = h, umbral = umbral,
+                        punt = punt, area = frac, brillo = brillo, lisura = lisura,
+                        relleno = relleno, aspecto = aspecto, toca = toca,
+                        caja = intArrayOf(minX[e], minY[e], cw, ch)
+                    )
                 }
             }
         }
 
         val region = mejorRegion ?: return null
-        val puntos = ArrayList<Int>(2048)
-        for (i in 0 until w * h) {
-            if (region[i] != mejorEtiqueta) continue
-            val x = i % w
-            val y = i / w
-            // Solo el borde de la región: los de dentro no aportan al casco y son miles.
-            if (x == 0 || y == 0 || x == w - 1 || y == h - 1 ||
-                region[i - 1] != mejorEtiqueta || region[i + 1] != mejorEtiqueta ||
-                region[i - w] != mejorEtiqueta || region[i + w] != mejorEtiqueta
-            ) {
-                puntos.add(i)
-            }
-        }
-        if (puntos.size < 8) return null
-
-        val esquinas = cuadrilatero(puntos, w)
-        if (esquinas.size != 4) return null
-
-        val enImagen = esquinas.map { PointF(it.x / escala, it.y / escala) }
-        val refinado = refinar(bitmap, ordenar(enImagen))
-        val cuadro = dilatado(refinado, bitmap.width, bitmap.height)
-        // El resto del editor trabaja con coordenadas normalizadas (0-1).
-        return QuadCorners(
-            topLeft = PointF(cuadro.topLeft.x / bitmap.width, cuadro.topLeft.y / bitmap.height),
-            topRight = PointF(cuadro.topRight.x / bitmap.width, cuadro.topRight.y / bitmap.height),
-            bottomRight = PointF(cuadro.bottomRight.x / bitmap.width, cuadro.bottomRight.y / bitmap.height),
-            bottomLeft = PointF(cuadro.bottomLeft.x / bitmap.width, cuadro.bottomLeft.y / bitmap.height)
+        val datos = mejorDatos ?: return null
+        return datos.copy(
+            mascara = BooleanArray(w * h) { region[it] == mejorEtiqueta },
+            umbral = mejorUmbral
         )
     }
 
@@ -284,6 +331,25 @@ object PaperDetector {
         return salida
     }
 
+    /** Del borde de la región a cuatro esquinas. Null si no consigue un cuadrilátero. */
+    private fun esquinasDeRegion(region: BooleanArray, w: Int, h: Int): List<P>? {
+        val puntos = ArrayList<Int>(2048)
+        for (i in 0 until w * h) {
+            if (!region[i]) continue
+            val x = i % w
+            val y = i / w
+            // Solo el borde de la región: los de dentro no aportan al casco y son miles.
+            if (x == 0 || y == 0 || x == w - 1 || y == h - 1 ||
+                !region[i - 1] || !region[i + 1] || !region[i - w] || !region[i + w]
+            ) {
+                puntos.add(i)
+            }
+        }
+        if (puntos.size < 8) return null
+        val esquinas = cuadrilatero(puntos, w)
+        return if (esquinas.size == 4) esquinas else null
+    }
+
     // ------------------------------------------------------------------ geometría
 
     private data class P(val x: Float, val y: Float)
@@ -318,15 +384,47 @@ object PaperDetector {
             kotlin.math.hypot((b.x - a.x).toDouble(), (b.y - a.y).toDouble())
         }.toFloat()
 
+        // El contorno es un polígono cerrado: simplificarlo como una línea abierta (del primer
+        // punto al último) deja fuera el lado que los une y devuelve puntos que no son esquinas.
+        // Fue el fallo que hacía recortes del 25 % con el resto de la segmentación correcta.
+        if (casco.size == 4) return casco
         var epsilon = 0.02f * perimetro
         while (epsilon < 0.30f * perimetro) {
-            val simplificado = simplificar(casco, epsilon)
+            val simplificado = simplificarCiclo(casco, epsilon)
             if (simplificado.size == 4) return simplificado
             if (simplificado.size < 4) break
             epsilon *= 1.15f
         }
         // Sin cuatro vértices: se usa el rectángulo mínimo, que siempre existe.
         return rectanguloMinimo(casco)
+    }
+
+    /** Douglas-Peucker sobre un polígono cerrado: se parte por los dos puntos más alejados. */
+    private fun simplificarCiclo(p: List<P>, epsilon: Float): List<P> {
+        if (p.size < 4) return p
+        val cx = p.map { it.x }.average().toFloat()
+        val cy = p.map { it.y }.average().toFloat()
+
+        fun dist(a: P, b: P) = kotlin.math.hypot((a.x - b.x).toDouble(), (a.y - b.y).toDouble()).toFloat()
+
+        val a = p.indices.maxByOrNull { dist(p[it], P(cx, cy)) } ?: return p
+        val b = p.indices.maxByOrNull { dist(p[it], p[a]) } ?: return p
+        if (a == b) return p
+
+        fun cadena(desde: Int, hasta: Int): List<P> {
+            val out = ArrayList<P>()
+            var i = desde
+            while (true) {
+                out.add(p[i])
+                if (i == hasta) break
+                i = (i + 1) % p.size
+            }
+            return out
+        }
+
+        val uno = simplificar(cadena(a, b), epsilon)
+        val dos = simplificar(cadena(b, a), epsilon)
+        return (uno.dropLast(1) + dos.dropLast(1)).distinct()
     }
 
     private fun simplificar(pts: List<P>, epsilon: Float): List<P> {

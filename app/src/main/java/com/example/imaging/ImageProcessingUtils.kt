@@ -143,7 +143,55 @@ object ImageProcessingUtils {
         val canvas = Canvas(result)
         val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
         canvas.drawBitmap(source, matrix, paint)
-        result
+        recortarFranjasOscuras(result)
+    }
+
+    /**
+     * Quita las franjas oscuras que quedan alrededor cuando la hoja estaba sobre algo oscuro —el
+     * teclado de un portátil, por ejemplo—. El detector deja un margen a propósito para no cortar
+     * una línea; en una foto con fondo oscuro ese margen se ve como un marco negro.
+     *
+     * Se recorta solo si la línea del borde es claramente más oscura que el centro del recorte, y
+     * nunca más del 2,5 % por lado: un documento con una banda impresa a sangre se queda como está.
+     */
+    private fun recortarFranjasOscuras(src: Bitmap): Bitmap {
+        val w = src.width
+        val h = src.height
+        if (w < 40 || h < 40) return src
+        val px = IntArray(w * h)
+        src.getPixels(px, 0, w, 0, 0, w, h)
+
+        fun luz(x: Int, y: Int): Int {
+            val c = px[y * w + x]
+            return (((c shr 16) and 0xFF) * 299 + ((c shr 8) and 0xFF) * 587 + (c and 0xFF) * 114) / 1000
+        }
+
+        fun luzFila(y: Int) = (0 until w step 3).sumOf { luz(it, y) } / ((w + 2) / 3)
+        fun luzColumna(x: Int) = (0 until h step 3).sumOf { luz(x, it) } / ((h + 2) / 3)
+
+        // Referencia: el centro del recorte, que es la hoja.
+        val centro = (h / 4 until 3 * h / 4 step 5).sumOf { y ->
+            (w / 4 until 3 * w / 4 step 5).sumOf { x -> luz(x, y) }
+        } / (((h / 2) / 5) * ((w / 2) / 5)).coerceAtLeast(1)
+        if (centro < 110) return src // hoja oscura: no se toca
+
+        val topeX = (w * 0.025f).toInt().coerceAtLeast(1)
+        val topeY = (h * 0.025f).toInt().coerceAtLeast(1)
+
+        var arriba = 0
+        while (arriba < topeY && luzFila(arriba) < centro * 0.55f) arriba++
+        var abajo = 0
+        while (abajo < topeY && luzFila(h - 1 - abajo) < centro * 0.55f) abajo++
+        var izq = 0
+        while (izq < topeX && luzColumna(izq) < centro * 0.55f) izq++
+        var der = 0
+        while (der < topeX && luzColumna(w - 1 - der) < centro * 0.55f) der++
+
+        if (arriba + abajo + izq + der == 0) return src
+        val nuevoW = w - izq - der
+        val nuevoH = h - arriba - abajo
+        if (nuevoW < w * 0.9f || nuevoH < h * 0.9f) return src
+        return Bitmap.createBitmap(src, izq, arriba, nuevoW, nuevoH)
     }
 
     suspend fun applyAdjustmentsAndFilter(

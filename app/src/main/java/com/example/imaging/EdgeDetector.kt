@@ -67,7 +67,7 @@ object EdgeDetector {
     private const val USAR_MODELO = false
 
     /** Ver la nota junto a la llamada: el port a Kotlin no reproduce el prototipo. */
-    private const val USAR_PAPELIDAD = false
+    private const val USAR_PAPELIDAD = true
 
     suspend fun detectPaperEdges(bitmap: Bitmap, maxDim: Int = MAX_DIM): DetectionResult =
         withContext(Dispatchers.Default) {

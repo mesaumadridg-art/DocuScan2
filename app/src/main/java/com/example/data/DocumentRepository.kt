@@ -72,7 +72,7 @@ class DocumentRepository(
         title: String,
         pages: List<DocumentPageSpec>,
         folderId: Long? = null,
-        pageSize: PdfPageSize = PdfPageSize.LETTER
+        pageSize: PdfPageSize? = null
     ): Long = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         val safeTitle = title.trim().ifBlank {
@@ -91,6 +91,9 @@ class DocumentRepository(
 
         val pageEntities = mutableListOf<PageEntity>()
         var firstThumbnailPath: String? = null
+
+        // Tamaño de hoja: el que pida la llamada o, si no, el de Ajustes («Ajustar a foto» por defecto).
+        val tamano = pageSize ?: preferencesManager.preferencesFlow.first().defaultPageSize
 
         for ((index, spec) in pages.withIndex()) {
             // Si hay JPEG original se procesa desde la foto completa; el bitmap de trabajo (2200 px)
@@ -120,8 +123,8 @@ class DocumentRepository(
             // Proporción de la hoja de salida: si el marco es casi una hoja, se estira hasta
             // llenarla y el PDF no queda con franjas blancas arriba y abajo. Con «Ajustar a foto»
             // (0×0) se respeta la forma del recorte.
-            val pageAspect = if (pageSize.widthPt > 0f && pageSize.heightPt > 0f) {
-                pageSize.widthPt / pageSize.heightPt
+            val pageAspect = if (tamano.widthPt > 0f && tamano.heightPt > 0f) {
+                tamano.widthPt / tamano.heightPt
             } else null
 
             // Process image: warp perspective + apply filter & adjustments
@@ -176,7 +179,7 @@ class DocumentRepository(
             pages = pageEntities,
             config = PdfExportConfig(
                 title = safeTitle,
-                pageSize = pageSize,
+                pageSize = tamano,
                 quality = preferencesManager.preferencesFlow.first().defaultQuality
             )
         )
@@ -230,7 +233,7 @@ class DocumentRepository(
         rawBitmap: Bitmap,
         corners: QuadCorners,
         filter: DocumentFilter = DocumentFilter.ORIGINAL,
-        pageSize: PdfPageSize = PdfPageSize.LETTER
+        pageSize: PdfPageSize? = null
     ): Long = withContext(Dispatchers.IO) {
         val existingPages = pageDao.getPagesListForDocument(documentId)
         val nextIndex = existingPages.size
@@ -285,7 +288,7 @@ class DocumentRepository(
         brightness: Float,
         contrast: Float,
         rotationDegrees: Int,
-        pageSize: PdfPageSize = PdfPageSize.LETTER
+        pageSize: PdfPageSize? = null
     ) = withContext(Dispatchers.IO) {
         val page = pageDao.getPageById(pageId) ?: return@withContext
         val rawBitmap = fileManager.loadBitmapFromFile(page.originalImagePath) ?: return@withContext
@@ -334,7 +337,7 @@ class DocumentRepository(
         }
     }
 
-    suspend fun deletePage(page: PageEntity, pageSize: PdfPageSize = PdfPageSize.LETTER) = withContext(Dispatchers.IO) {
+    suspend fun deletePage(page: PageEntity, pageSize: PdfPageSize? = null) = withContext(Dispatchers.IO) {
         fileManager.deleteFile(page.originalImagePath)
         fileManager.deleteFile(page.processedImagePath)
         pageDao.deletePage(page)
@@ -354,24 +357,25 @@ class DocumentRepository(
         }
     }
 
-    suspend fun reorderPages(documentId: Long, reorderedPages: List<PageEntity>, pageSize: PdfPageSize = PdfPageSize.LETTER) = withContext(Dispatchers.IO) {
+    suspend fun reorderPages(documentId: Long, reorderedPages: List<PageEntity>, pageSize: PdfPageSize? = null) = withContext(Dispatchers.IO) {
         for ((idx, page) in reorderedPages.withIndex()) {
             pageDao.updatePage(page.copy(pageIndex = idx))
         }
         refreshDocumentPdfAndMetadata(documentId, pageSize)
     }
 
-    suspend fun refreshDocumentPdfAndMetadata(documentId: Long, pageSize: PdfPageSize = PdfPageSize.LETTER) = withContext(Dispatchers.IO) {
+    suspend fun refreshDocumentPdfAndMetadata(documentId: Long, pageSize: PdfPageSize? = null) = withContext(Dispatchers.IO) {
         val doc = docDao.getDocumentById(documentId) ?: return@withContext
         val pages = pageDao.getPagesListForDocument(documentId)
         if (pages.isEmpty()) return@withContext
+        val tamano = pageSize ?: preferencesManager.preferencesFlow.first().defaultPageSize
 
         // Re-generate PDF
         val pdfFile = pdfManager.createPdfFromPages(
             pages = pages,
             config = PdfExportConfig(
                 title = doc.title,
-                pageSize = pageSize,
+                pageSize = tamano,
                 quality = preferencesManager.preferencesFlow.first().defaultQuality
             )
         )
