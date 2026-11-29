@@ -16,8 +16,21 @@ import kotlin.math.sin
 data class DetectionResult(
     val corners: QuadCorners,
     val isDocumentDetected: Boolean,
-    val message: String
+    val message: String,
+    /** De dónde salieron las esquinas: si son propuesta, no valen para juzgar el encuadre. */
+    val origen: OrigenDeteccion = OrigenDeteccion.PROPUESTA,
+    /** Aviso para el momento de capturar; vacío cuando la toma va bien. */
+    val aviso: AvisoCaptura = AvisoCaptura.NINGUNO
 )
+
+enum class OrigenDeteccion { DETECTADO, PROPUESTA }
+
+/** Lo que hay que decirle al usuario antes de que dispare. */
+enum class AvisoCaptura(val texto: String) {
+    NINGUNO(""),
+    MOVIDA("Salió movida: apoya el teléfono o pulsa con cuidado"),
+    NO_CABE("La hoja no cabe: aléjate un poco")
+}
 
 /**
  * Detector de bordes de documento.
@@ -92,7 +105,10 @@ object EdgeDetector {
             try {
                 val geometrico = detect(bitmap, maxDim)
                 android.util.Log.i("EdgeDetector", "usa geometrico: ${geometrico.message}")
-                geometrico
+                geometrico.copy(
+                    origen = if (geometrico.isDocumentDetected) OrigenDeteccion.DETECTADO
+                    else OrigenDeteccion.PROPUESTA
+                )
             } catch (e: Exception) {
                 fallback("Ajusta las esquinas del documento a mano.")
             }

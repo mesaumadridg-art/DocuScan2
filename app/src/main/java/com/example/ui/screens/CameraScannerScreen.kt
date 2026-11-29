@@ -72,6 +72,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.imaging.AvisoCaptura
+import com.example.ui.components.CaptureHint
 import com.example.imaging.DetectionResult
 import com.example.imaging.LiveEdgeAnalyzer
 import java.util.concurrent.Executors
@@ -322,9 +324,12 @@ fun CameraScannerScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .border(
-                        width = 1.5.dp,
-                        color = if (deteccionViva?.isDocumentDetected == true) Color(0xFF00C853)
-                        else Color.White.copy(alpha = 0.45f),
+                        width = if (deteccionViva?.aviso == AvisoCaptura.NO_CABE) 2.5.dp else 1.5.dp,
+                        color = when {
+                            deteccionViva?.aviso == AvisoCaptura.NO_CABE -> Color(0xFFFF6D00)
+                            deteccionViva?.isDocumentDetected == true -> Color(0xFF00C853)
+                            else -> Color.White.copy(alpha = 0.45f)
+                        },
                         shape = RoundedCornerShape(16.dp)
                     )
             ) {
@@ -352,6 +357,15 @@ fun CameraScannerScreen(
                         .align(Alignment.BottomEnd)
                         .size(24.dp)
                         .border(3.dp, Color(0xFF64DFDF), RoundedCornerShape(bottomEnd = 16.dp))
+                )
+
+                // Aviso antes de disparar: la hoja que no cabe o la foto movida no se arreglan
+                // después con el recorte, así que se dicen aquí.
+                CaptureHint(
+                    aviso = deteccionViva?.aviso ?: AvisoCaptura.NINGUNO,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 14.dp)
                 )
             }
         }

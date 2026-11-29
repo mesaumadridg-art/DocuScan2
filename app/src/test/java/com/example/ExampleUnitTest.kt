@@ -12,7 +12,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [34]) // 36 exige Java 21; el entorno trae 17
 class ExampleUnitTest {
     @Test
     fun quadCorners_serialization_works() {
