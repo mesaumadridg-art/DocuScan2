@@ -15,6 +15,7 @@ import com.example.data.PdfPageSize
 import com.example.data.PageLayout
 import com.example.imaging.DocumentFilter
 import com.example.imaging.EdgeDetector
+import com.example.imaging.girarEsquinas
 import com.example.imaging.ImageProcessingUtils
 import com.example.imaging.QuadCorners
 import com.example.ocr.OcrManager
@@ -60,6 +61,17 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private val _currentPreview = MutableStateFlow<Bitmap?>(null)
     val currentPreview: StateFlow<Bitmap?> = _currentPreview.asStateFlow()
 
+    /**
+     * La foto de la página actual **ya girada**, con la misma orientación con la que se va a
+     * guardar. La pestaña de recorte dibuja esta y no la original: si gira la foto y la pantalla
+     * sigue mostrando la vieja, parece que el botón «Rotar» no hace nada.
+     *
+     * Lleva el índice dentro para no enseñar un instante la foto de la página anterior.
+     */
+    data class VistaTrabajo(val indice: Int, val bitmap: Bitmap)
+    private val _currentWork = MutableStateFlow<VistaTrabajo?>(null)
+    val currentWork: StateFlow<VistaTrabajo?> = _currentWork.asStateFlow()
+
     fun initDraftPages(drafts: List<DraftPage>) {
         _pages.value = drafts
         _currentPageIndex.value = 0
@@ -99,7 +111,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val list = _pages.value.toMutableList()
         if (idx in list.indices) {
             viewModelScope.launch {
-                val detection = EdgeDetector.detectPaperEdges(list[idx].rawBitmap)
+                val d = list[idx]
+                // Se detecta sobre la foto girada: si no, con la página de costado el marco busca
+                // el papel en la orientación vieja.
+                val trabajo = if (d.rotation == 0) d.rawBitmap
+                    else ImageProcessingUtils.rotateBitmap(d.rawBitmap, d.rotation)
+                val detection = EdgeDetector.detectPaperEdges(trabajo)
                 list[idx] = list[idx].copy(
                     corners = detection.corners,
                     isAutoDetected = detection.isDocumentDetected,
@@ -122,10 +139,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val idx = _currentPageIndex.value
         val list = _pages.value
         if (idx !in list.indices || list.size < 2) return
-        val referencia = list[idx].corners
+        // Se guarda en la orientación de la foto sin girar y se vuelve a girar para cada página:
+        // si una está girada y otra no, copiar los números tal cual la desalinearía.
+        val giroReferencia = list[idx].rotation
+        val referencia = girarEsquinas(list[idx].corners, -giroReferencia)
         _pages.value = list.mapIndexed { i, draft ->
             if (i == idx) draft else draft.copy(
-                corners = referencia,
+                corners = girarEsquinas(referencia, draft.rotation),
                 isAutoDetected = false,
                 detectionMessage = "Encuadre copiado de la página ${idx + 1}"
             )
@@ -144,8 +164,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val list = _pages.value.toMutableList()
         if (idx !in list.indices) return
         val bmp = list[idx].rawBitmap
+        val deCostado = list[idx].rotation % 180 != 0
+        val ancho = if (deCostado) bmp.height else bmp.width
+        val alto = if (deCostado) bmp.width else bmp.height
         list[idx] = list[idx].copy(
-            corners = EdgeDetector.marcoPropuesto(bmp.width, bmp.height),
+            corners = EdgeDetector.marcoPropuesto(ancho, alto),
             isAutoDetected = false,
             detectionMessage = "Marco propuesto · ajusta las esquinas"
         )
@@ -169,7 +192,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val list = _pages.value.toMutableList()
         if (idx in list.indices) {
             val nextRot = (list[idx].rotation + 90) % 360
-            list[idx] = list[idx].copy(rotation = nextRot)
+            list[idx] = list[idx].copy(
+                rotation = nextRot,
+                // Las esquinas viven en la foto tal como se ve. Si la foto gira y ellas no, el
+                // recorte se va a otra parte de la hoja; giran juntas.
+                corners = girarEsquinas(list[idx].corners, 90)
+            )
             _pages.value = list
             updateCurrentPreview()
         }
@@ -245,6 +273,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun clearPages() {
         _pages.value = emptyList()
         _currentPageIndex.value = 0
+        _currentWork.value = null
         _currentPreview.value = null
     }
 
@@ -298,6 +327,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val idx = _currentPageIndex.value
         val list = _pages.value
         if (idx !in list.indices) {
+            _currentWork.value = null
             _currentPreview.value = null
             return
         }
@@ -321,6 +351,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     contrast = draft.contrast
                 )
                 withContext(Dispatchers.Main) {
+                    _currentWork.value = VistaTrabajo(idx, rotated)
                     _currentPreview.value = filtered
                 }
             } catch (e: Exception) {

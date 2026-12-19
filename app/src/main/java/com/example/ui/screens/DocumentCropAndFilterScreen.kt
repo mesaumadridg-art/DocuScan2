@@ -117,6 +117,7 @@ fun DocumentCropAndFilterScreen(
     val currentIndex by editorViewModel.currentPageIndex.collectAsState()
     val isSaving by editorViewModel.isSaving.collectAsState()
     val currentPreview by editorViewModel.currentPreview.collectAsState()
+    val currentWork by editorViewModel.currentWork.collectAsState()
 
     val context = LocalContext.current
     var activeTab by remember { mutableStateOf(EditModeTab.CROP) }
@@ -576,7 +577,9 @@ fun DocumentCropAndFilterScreen(
             when (activeTab) {
                 EditModeTab.CROP -> {
                     InteractiveCropCanvas(
-                        bitmap = currentPage.rawBitmap,
+                        // La foto girada, no la original: si se pulsa «Rotar» tiene que verse.
+                        bitmap = currentWork?.takeIf { it.indice == currentIndex }?.bitmap
+                            ?: currentPage.rawBitmap,
                         corners = currentPage.corners,
                         // Mientras el dedo arrastra solo se mueven las esquinas: recalcular el
                         // recorte completo en cada evento es lo que hacía que el punto fuera a
